@@ -10,6 +10,16 @@ PLAYER_ELO: Dict[str, int] = {}
 PLAYER_ELO_FILE = "player_elo.json"
 PLAYER_ELO_SCHEMA_VERSION = 2
 
+# How update_elo moves ratings. "flat" (2026 season): +-k for every player no
+# matter who the opponent was, which made ELO = 1000 + 25*(wins - losses).
+# "expected": real Elo, scaled by the win probability implied by the team
+# averages. Stored in player_elo.json so each season keeps its own formula;
+# new_season.py starts new seasons on "expected".
+ELO_FORMULA_FLAT = "flat"
+ELO_FORMULA_EXPECTED = "expected"
+ELO_FORMULA = ELO_FORMULA_FLAT
+ELO_K_EXPECTED = 32
+
 
 def _atomic_write_json(path: str, payload: dict) -> None:
     directory = os.path.dirname(os.path.abspath(path)) or "."
@@ -50,7 +60,7 @@ def _normalize_elo_payload(raw: Any) -> Dict[str, int]:
 
 def load_elo() -> None:
     """Load ELO ratings from disk with legacy compatibility."""
-    global PLAYER_ELO
+    global PLAYER_ELO, ELO_FORMULA
     if not os.path.exists(PLAYER_ELO_FILE):
         PLAYER_ELO.clear()
         return
@@ -60,6 +70,7 @@ def load_elo() -> None:
 
     PLAYER_ELO.clear()
     PLAYER_ELO.update(_normalize_elo_payload(raw))
+    ELO_FORMULA = raw.get("formula", ELO_FORMULA_FLAT) if isinstance(raw, dict) else ELO_FORMULA_FLAT
 
 
 def save_elo() -> None:
@@ -67,6 +78,7 @@ def save_elo() -> None:
     filtered = {k: v for k, v in PLAYER_ELO.items() if not is_bot(k)}
     payload = {
         "schema_version": PLAYER_ELO_SCHEMA_VERSION,
+        "formula": ELO_FORMULA,
         "ratings": filtered,
     }
     _atomic_write_json(PLAYER_ELO_FILE, payload)
@@ -77,22 +89,34 @@ def get_elo(player: str) -> int:
     return PLAYER_ELO.get(player.upper(), 1000)
 
 
+def expected_score(own_avg: float, opponent_avg: float) -> float:
+    """Elo win probability for a team averaging own_avg against opponent_avg."""
+    return 1 / (1 + 10 ** ((opponent_avg - own_avg) / 400))
+
+
 def update_elo(winner_team: str, ct_players: list[str], t_players: list[str], k: int = 25) -> None:
     winner_team = winner_team.upper()
     ct_players = [p for p in ct_players if not is_bot(p)]
     t_players = [p for p in t_players if not is_bot(p)]
+    for player in ct_players + t_players:
+        PLAYER_ELO.setdefault(player.upper(), 1000)
+
+    if ELO_FORMULA == ELO_FORMULA_EXPECTED and ct_players and t_players:
+        ct_avg = sum(PLAYER_ELO[p.upper()] for p in ct_players) / len(ct_players)
+        t_avg = sum(PLAYER_ELO[p.upper()] for p in t_players) / len(t_players)
+        ct_result = 1.0 if winner_team == "CT" else 0.0
+        ct_delta = round(ELO_K_EXPECTED * (ct_result - expected_score(ct_avg, t_avg)))
+        t_delta = -ct_delta
+    else:
+        ct_delta = k if winner_team == "CT" else -k
+        t_delta = k if winner_team == "TERRORIST" else -k
 
     for player in ct_players:
-        name = player.upper()
-        PLAYER_ELO.setdefault(name, 1000)
-        PLAYER_ELO[name] += k if winner_team == "CT" else -k
-
+        PLAYER_ELO[player.upper()] += ct_delta
     for player in t_players:
-        name = player.upper()
-        PLAYER_ELO.setdefault(name, 1000)
-        PLAYER_ELO[name] += k if winner_team == "TERRORIST" else -k
+        PLAYER_ELO[player.upper()] += t_delta
 
-    logger.debug("ELO updated: %s", PLAYER_ELO)
+    logger.debug("ELO updated (%s): %s", ELO_FORMULA, PLAYER_ELO)
     save_elo()
 
 

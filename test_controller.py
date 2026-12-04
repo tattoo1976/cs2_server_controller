@@ -260,6 +260,50 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(controller.state.alive_ct, {"BRAD"})
         self.assertEqual(len(controller.state.alive_ct), 1)
 
+    def test_team_shuffle_announces_and_stores_balance(self) -> None:
+        controller, _, messages = self.make_controller()
+        elo = {"A": 1200, "B": 800, "C": 1000, "D": 1000}
+        kd = {"A": 1.5, "B": 0.5, "C": 1.2, "D": 0.9}
+
+        with mock.patch("controller.get_elo", side_effect=lambda p: elo[p]), \
+                mock.patch("controller.get_career_kd_ratio", side_effect=lambda p: kd[p]), \
+                mock.patch("controller.assign_teams"):
+            controller._apply_team_shuffle(["A", "B"], ["C", "D"], label="Smart")
+
+        self.assertIn("📊 平均ELO CT 1000 / T 1000 ｜ 平均K/D CT 1.00 / T 1.05", messages)
+        self.assertEqual(controller.state.shuffle_info["method"], "Smart")
+        self.assertEqual(controller.state.shuffle_info["T"], {"players": ["C", "D"], "elo": 1000, "kd": 1.05})
+
+    def test_match_record_counts_five_enemy_kills_as_ace(self) -> None:
+        controller, _, _ = self.make_controller()
+
+        # A teamkill doesn't count toward the ace, even with ace_include_teamkills on.
+        controller._record_match_kill("ace", "CT", "mate", "CT", "ak47", True, False, False)
+        for i in range(4):
+            controller._record_match_kill("ace", "CT", f"t{i}", "TERRORIST", "ak47", False, False, False)
+        self.assertEqual(controller.state.match_records["ACE"]["aces"], 0)
+
+        controller._record_match_kill("ace", "CT", "t4", "TERRORIST", "ak47", False, False, False)
+        self.assertEqual(controller.state.match_records["ACE"]["aces"], 1)
+
+    def test_warmup_kill_does_not_announce_one_v_one(self) -> None:
+        controller, _, messages = self.make_controller()
+        controller.state.live_started = False
+        controller.state.alive_ct = {"BRAD"}
+        controller.state.alive_t = {"t1", "t2"}
+        controller.state.steam_to_name = {"[U:1:111]": "BRAD", "[U:1:222]": "t1", "[U:1:333]": "t2"}
+        controller.state.name_to_steam = {"BRAD": "[U:1:111]", "t1": "[U:1:222]", "t2": "[U:1:333]"}
+        controller.state.player_teams = {"BRAD": "CT", "t1": "TERRORIST", "t2": "TERRORIST"}
+
+        line = '"brad<2><[U:1:111]><CT>" killed "t2<4><[U:1:333]><TERRORIST>" with "ak47"'
+        match = KILL_REGEX.search(line)
+        self.assertIsNotNone(match)
+
+        controller.handle_kill(line, match)  # type: ignore[arg-type]
+
+        self.assertEqual(messages, [])
+        self.assertFalse(controller.state.one_v_one_announced)
+
     def test_low_elo_kill_on_high_elo_player_announces_upset_once(self) -> None:
         controller, _, messages = self.make_controller()
         controller.state.live_started = True
@@ -352,6 +396,26 @@ class ControllerTests(unittest.TestCase):
 
         self.assertEqual(controller.state.current_map, "de_cbble")
         self.assertIn("changelevel de_cbble", rcon_calls)
+
+    def test_shufflemap_picks_a_map_other_than_current(self) -> None:
+        settings = RuntimeConfig(available_maps=["dust2", "cbble"])
+        controller, rcon_calls, _ = self.make_controller(settings=settings)
+        controller.state.current_map = "de_dust2"
+
+        controller.handle_chat_command("tattoo", "[U:1:6111605]", "CT", "shufflemap", "")
+
+        self.assertEqual(controller.state.current_map, "de_cbble")
+        self.assertIn("changelevel de_cbble", rcon_calls)
+
+    def test_shufflemap_blames_a_connected_player(self) -> None:
+        settings = RuntimeConfig(available_maps=["dust2", "cbble"])
+        controller, _, messages = self.make_controller(settings=settings)
+        controller.state.current_map = "de_dust2"
+
+        with mock.patch.object(controller, "get_connected_players", return_value=["TENGU"]):
+            controller.handle_chat_command("tattoo", "[U:1:6111605]", "CT", "shufflemap", "")
+
+        self.assertEqual(messages[-1], "🎉 TENGUさんに「コブルストーンにしろ」って言われました！")
 
     def test_tactics_uses_normalized_current_map(self) -> None:
         controller, _, _ = self.make_controller()

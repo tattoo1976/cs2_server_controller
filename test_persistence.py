@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import new_season
 import player_elo
 import player_stats
 
@@ -63,6 +64,69 @@ class PersistenceTests(unittest.TestCase):
                 player_stats.TARGETS.clear()
                 player_stats.load_targets()
                 self.assertIn("TATTOO", player_stats.TARGETS)
+
+    def test_update_elo_flat_formula_moves_everyone_by_k(self) -> None:
+        with mock.patch.object(player_elo, "ELO_FORMULA", player_elo.ELO_FORMULA_FLAT),                 mock.patch.object(player_elo, "save_elo"),                 mock.patch.dict(player_elo.PLAYER_ELO, {"A": 1200, "B": 800}, clear=True):
+            player_elo.update_elo("CT", ["A"], ["B"])
+            self.assertEqual(player_elo.PLAYER_ELO, {"A": 1225, "B": 775})
+
+    def test_update_elo_expected_formula_scales_by_win_probability(self) -> None:
+        with mock.patch.object(player_elo, "ELO_FORMULA", player_elo.ELO_FORMULA_EXPECTED),                 mock.patch.object(player_elo, "save_elo"),                 mock.patch.dict(player_elo.PLAYER_ELO, {"A": 1000, "B": 1000, "C": 1200, "D": 800}, clear=True):
+            # Even teams: the winner gains K/2.
+            player_elo.update_elo("CT", ["A"], ["B"])
+            self.assertEqual((player_elo.PLAYER_ELO["A"], player_elo.PLAYER_ELO["B"]), (1016, 984))
+            # Favourite (1200 vs 800, ~91%) winning gains only a little...
+            player_elo.update_elo("CT", ["C"], ["D"])
+            self.assertEqual((player_elo.PLAYER_ELO["C"], player_elo.PLAYER_ELO["D"]), (1203, 797))
+            # ...and the underdog winning gains a lot.
+            player_elo.update_elo("TERRORIST", ["C"], ["D"])
+            self.assertEqual((player_elo.PLAYER_ELO["C"], player_elo.PLAYER_ELO["D"]), (1174, 826))
+
+    def test_load_elo_reads_formula_and_defaults_to_flat(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            elo_path = Path(td) / "player_elo.json"
+            with mock.patch.object(player_elo, "PLAYER_ELO_FILE", str(elo_path)),                     mock.patch.object(player_elo, "ELO_FORMULA", player_elo.ELO_FORMULA_FLAT):
+                elo_path.write_text(json.dumps({"schema_version": 2, "formula": "expected", "ratings": {}}), encoding="utf-8")
+                player_elo.load_elo()
+                self.assertEqual(player_elo.ELO_FORMULA, "expected")
+                elo_path.write_text(json.dumps({"schema_version": 2, "ratings": {"A": 1000}}), encoding="utf-8")
+                player_elo.load_elo()
+                self.assertEqual(player_elo.ELO_FORMULA, "flat")
+
+    def test_career_kd_adds_archived_seasons(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            season_dir = Path(td) / "season_2026"
+            season_dir.mkdir()
+            (season_dir / "player_stats.json").write_text(
+                json.dumps({"schema_version": 2, "players": {"ALICE": {"kills": 90, "deaths": 60}}}),
+                encoding="utf-8",
+            )
+            with mock.patch.object(player_stats, "SEASON_ARCHIVE_GLOB", str(Path(td) / "season_*" / "player_stats.json")),                     mock.patch.dict(player_stats.PLAYER_STATS, {"ALICE": {"kills": 10, "deaths": 0}}, clear=True):
+                player_stats.load_career_base()
+                self.assertEqual(player_stats.get_kd_ratio("alice"), 10.0)
+                self.assertAlmostEqual(player_stats.get_career_kd_ratio("alice"), 100 / 60)
+            player_stats.CAREER_BASE.clear()
+
+    def test_new_season_archives_and_resets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            (base / "player_elo.json").write_text(json.dumps({"schema_version": 2, "ratings": {"ALICE": 1300}}), encoding="utf-8")
+            (base / "player_stats.json").write_text(json.dumps({"schema_version": 2, "players": {
+                "ALICE": {"wins": 5, "losses": 1, "kills": 90, "deaths": 60, "steam_id": "[U:1:1]", "last_omikuji_weapon": "AWP"},
+            }}), encoding="utf-8")
+            (base / "match_history.json").write_text("[]", encoding="utf-8")
+
+            archive = new_season.start_new_season(base, "2026")
+
+            self.assertEqual(json.loads((archive / "player_elo.json").read_text(encoding="utf-8"))["ratings"], {"ALICE": 1300})
+            self.assertTrue((archive / "match_history.json").exists())
+            self.assertEqual(json.loads((base / "player_elo.json").read_text(encoding="utf-8")),
+                             {"schema_version": 2, "formula": "expected", "ratings": {}})
+            self.assertEqual(json.loads((base / "player_stats.json").read_text(encoding="utf-8"))["players"]["ALICE"],
+                             {"steam_id": "[U:1:1]", "last_omikuji_weapon": "AWP"})
+            self.assertFalse((base / "match_history.json").exists())
+            with self.assertRaises(FileExistsError):
+                new_season.start_new_season(base, "2026")
 
 
 if __name__ == "__main__":

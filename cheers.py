@@ -106,6 +106,7 @@ HELP_MESSAGES = [
     "!svr_help - ヘルプを表示",
     "!coin - コイントス",
     "!shuffle - チームをランダムシャッフル",
+    "!shufflemap - マップをランダムに変更（今のマップ以外から）",
     "!pause - ポーズ/再開を切り替え(次ラウンド開始時にポーズ予約、もう一度で取り消し)",
     "!omikuji - 今日の運勢とラッキー武器",
     "!tactics - 現在マップの戦術ヒント",
@@ -117,7 +118,7 @@ HELP_MESSAGES = [
 HELP_MESSAGES_ADMIN = [
     "!cancel - 試合開始をキャンセル（管理者）",
     "!rcon <command> - RCONコマンド実行（管理者）",
-    "!smartshuffle - ELO差最小でチーム分け",
+    "!smartshuffle - 通算K/Dが釣り合う組み方からランダムにチーム分け",
     "!kdshuffle - K/D差最小でチーム分け",
     "!wingman - 接続中4人でWingman(2v2)モードに切替＆チーム分け",
     "!dm [マップ名] - デスマッチモードに切替",

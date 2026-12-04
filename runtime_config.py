@@ -23,6 +23,10 @@ class RuntimeConfig:
     commentary_cooldown_seconds: int = 10
     score_flow_cooldown_seconds: int = 8
     round_context_enabled: bool = True
+    # Undocumented on purpose: round kills that count as an ACE, and whether
+    # team kills count toward that round total.
+    ace_kill_count: int = 5
+    ace_include_teamkills: bool = False
     config_source: str = "config.py(defaults)"
 
     def __post_init__(self) -> None:
@@ -130,5 +134,7 @@ def load_runtime_config(path: str = "config.yaml") -> RuntimeConfig:
         commentary_cooldown_seconds=int(parsed.get("commentary_cooldown_seconds", 10)),
         score_flow_cooldown_seconds=int(parsed.get("score_flow_cooldown_seconds", 8)),
         round_context_enabled=bool(parsed.get("round_context_enabled", True)),
+        ace_kill_count=int(parsed.get("ace_kill_count", 5)),
+        ace_include_teamkills=bool(parsed.get("ace_include_teamkills", False)),
         config_source=str(cfg_path),
     )

@@ -3,7 +3,7 @@ import random
 import itertools
 import logging
 from player_elo import get_elo
-from player_stats import get_steam_id, get_kd_ratio
+from player_stats import get_steam_id, get_career_kd_ratio
 from rcon_utils import rcon
 
 logger = logging.getLogger(__name__)
@@ -31,52 +31,51 @@ def balanced_shuffle(players, rating_fn):
     return best_split
 
 
-def smart_shuffle_balanced(players):
-    """ELO差が最小になる2チーム分割を返す。
+# !smartshuffle treats splits whose total career K/D gap is within this of the
+# best split as equally balanced (0.1 over 5 players = 0.02 per player, well
+# below what anyone could notice) and picks one at random, so the lineup
+# changes from match to match.
+SMART_SHUFFLE_KD_TOLERANCE = 0.1
 
-    最高ELOと最低ELOのプレイヤーは同じチームに固定し（強い人が弱い人を
-    引っ張る形にする）、残りのメンバーでチーム間のELO合計差が最小になる
-    ように振り分ける。
+
+def smart_shuffle_balanced(players):
+    """通算K/D差が最小に近い2チーム分割をランダムに返す。
+
+    通算K/D合計の差が最小から SMART_SHUFFLE_KD_TOLERANCE 以内の分け方を候補にし、
+    その中からランダムに選ぶ。ELOは使わない: 2026シーズンのELOは
+    「1000 + 25×(勝ち−負け)」で運の影響が大きく、K/Dの方が実力を表していたため。
+    （以前は最高ELOと最低ELOを同じチームに固定していたが、組み方が毎回同じに
+    なり、バランスもかえって悪くなっていたので外した。）
     """
     players = list(players)
     if len(players) < 2:
         return [], []
-    if len(players) < 4:
-        # Not enough players to meaningfully pair a carry with the weakest
-        # without distorting team sizes too much; fall back to plain balance.
-        return balanced_shuffle(players, get_elo)
 
-    ranked = sorted(players, key=get_elo)
-    weakest = ranked[0]
-    strongest = ranked[-1]
-
-    remaining = [p for p in players if p not in (weakest, strongest)]
     n = len(players)
-    # Team sizes including the fixed pair; the rest fills out team1.
     team_sizes = [n // 2] if n % 2 == 0 else [n // 2, n // 2 + 1]
-
-    best_diff = float("inf")
-    best_split: tuple = ([weakest, strongest], remaining)
-    fixed_elo = get_elo(weakest) + get_elo(strongest)
-
+    anchor, others = players[0], players[1:]
+    splits = []
     for size in team_sizes:
-        rest_size = size - 2
-        if rest_size < 0 or rest_size > len(remaining):
-            continue
-        for combo in itertools.combinations(remaining, rest_size):
-            team1 = [weakest, strongest] + list(combo)
-            team2 = [p for p in remaining if p not in combo]
-            diff = abs((fixed_elo + sum(get_elo(p) for p in combo)) - sum(get_elo(p) for p in team2))
-            if diff < best_diff:
-                best_diff = diff
-                best_split = (team1, team2)
+        # Keeping players[0] in team1 lists each split once instead of twice.
+        for combo in itertools.combinations(others, size - 1):
+            team1 = [anchor] + list(combo)
+            team2 = [p for p in others if p not in combo]
+            gap = abs(sum(get_career_kd_ratio(p) for p in team1) - sum(get_career_kd_ratio(p) for p in team2))
+            splits.append((gap, team1, team2))
 
-    return best_split
+    best_gap = min(s[0] for s in splits)
+    near = [s for s in splits if s[0] <= best_gap + SMART_SHUFFLE_KD_TOLERANCE]
+    _, team1, team2 = random.choice(near)
+    # team1 always holds players[0] and the caller starts team1 on CT, so flip
+    # a coin or the alphabetically-first player would always start CT.
+    if random.random() < 0.5:
+        team1, team2 = team2, team1
+    return team1, team2
 
 
 def kd_shuffle_balanced(players):
-    """K/D比の合計差が最小になる2チーム分割を返す。"""
-    return balanced_shuffle(players, get_kd_ratio)
+    """通算K/D比の合計差が最小になる2チーム分割を返す。"""
+    return balanced_shuffle(players, get_career_kd_ratio)
 
 
 def wingman_shuffle_balanced(players):

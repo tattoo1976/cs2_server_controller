@@ -58,6 +58,7 @@ from player_stats import (
     get_kills,
     get_deaths,
     get_kd_ratio,
+    get_career_kd_ratio,
 )
 from state import MatchState
 from runtime_config import RuntimeConfig, load_runtime_config
@@ -120,6 +121,9 @@ STATUS_RE = re.compile(
 
 MATCH_STATUS_RE = re.compile(r'MatchStatus: Score: \d+:\d+ on map ".*?" RoundsPlayed: (\d+)', re.IGNORECASE)
 
+# A real ace (all 5 enemies in one round) for match history. Separate from
+# settings.ace_kill_count, which drives the joke "伝説の6キル" announcement.
+ACE_KILL_COUNT = 5
 MAP_CHANGE_RE = re.compile(r'Loading map "([^\"]+)"')
 ROUND_START_RE = re.compile(r'Round_Start|Starting Freeze period', re.IGNORECASE)
 # Reliable signal that we're back in pre-match warmup. If a previous match
@@ -394,10 +398,28 @@ class Controller:
         self.rcon("mp_weapons_allow_smgs -1")
         self.rcon("mp_weapons_allow_heavy -1")
 
+    def _team_balance(self, team_ct: List[str], team_t: List[str]) -> dict:
+        """Average ELO and career K/D per team (sides as assigned at shuffle time)."""
+        def summarize(team: List[str]) -> dict:
+            if not team:
+                return {"players": [], "elo": 0, "kd": 0.0}
+            return {
+                "players": list(team),
+                "elo": round(sum(get_elo(p) for p in team) / len(team)),
+                "kd": round(sum(get_career_kd_ratio(p) for p in team) / len(team), 2),
+            }
+        return {"CT": summarize(team_ct), "T": summarize(team_t)}
+
     def _apply_team_shuffle(self, team_ct: List[str], team_t: List[str], label: str) -> None:
         """Announce teams, attempt RCON assignment, and restart."""
         self.say(f"CT ({label}): " + ", ".join(team_ct))
         self.say(f"T ({label}): " + ", ".join(team_t))
+        balance = self._team_balance(team_ct, team_t)
+        self.say(
+            f"📊 平均ELO CT {balance['CT']['elo']} / T {balance['T']['elo']}"
+            f" ｜ 平均K/D CT {balance['CT']['kd']:.2f} / T {balance['T']['kd']:.2f}"
+        )
+        self.state.shuffle_info = {"method": label, **balance}
         # Disable auto-balance so manual team selections survive the restart.
         self.rcon("mp_autoteambalance 0")
         self.rcon("mp_limitteams 0")
@@ -463,7 +485,7 @@ class Controller:
         records = self.state.match_records
 
         def entry(name: str) -> dict:
-            return records.setdefault(name.upper(), {"kills": 0, "deaths": 0, "weapons": {}, "team": None})
+            return records.setdefault(name.upper(), {"kills": 0, "deaths": 0, "aces": 0, "weapons": {}, "team": None})
 
         if not victim_is_bot:
             ventry = entry(victim)
@@ -475,6 +497,15 @@ class Controller:
             kentry["team"] = killer_team
             w = weapon.lower()
             kentry["weapons"][w] = kentry["weapons"].get(w, 0) + 1
+            enemy_kills = self.state.round_enemy_kills
+            key = killer.upper()
+            enemy_kills[key] = enemy_kills.get(key, 0) + 1
+            if enemy_kills[key] == ACE_KILL_COUNT:
+                kentry["aces"] += 1
+        if not killer_is_bot and (not is_teamkill or self.settings.ace_include_teamkills):
+            round_kills = self.state.round_kills
+            key = killer.upper()
+            round_kills[key] = round_kills.get(key, 0) + 1
 
     def _recently_connected_names(self) -> set[str]:
         """Return non-bot names seen via connect/disconnect log events (real-time, may lead `status` by a beat)."""
@@ -951,6 +982,7 @@ class Controller:
         self.state.headshot_kills.clear()
         self.state.kill_streaks.clear()
         self.state.round_kills.clear()
+        self.state.round_enemy_kills.clear()
         self.state.round_weapons_ct.clear()
         self.state.round_weapons_t.clear()
         self.state.round_comment_keys.clear()
@@ -1198,6 +1230,11 @@ class Controller:
             else:
                 self.state.headshot_streaks[killer] = 0
 
+            if (self.settings.ace_include_teamkills and not killer_is_bot
+                    and self.state.round_kills.get(killer.upper(), 0) == self.settings.ace_kill_count):
+                for _ in range(3):
+                    self._say_commentary(f"伝説の6キルエース達成！！ {killer}")
+
             if killer_team == victim_team and killer != victim and "BOT" not in line:
                 commentary, insight = self._pick_pair(TEAM_KILL_MESSAGES, TEAM_KILL_INSIGHT_MESSAGES, "team_kill")
                 self._say_duo(commentary.format(player=killer), insight.format(player=killer))
@@ -1244,11 +1281,12 @@ class Controller:
 
         self.state.last_kill_time = time.time()
 
-        # Check clutch transition.
-        ct_alive = len(self.state.alive_ct)
-        t_alive = len(self.state.alive_t)
-
-        self._announce_clutch_state(ct_alive=ct_alive, t_alive=t_alive)
+        # Check clutch transition. Same gate as the rest of the kill commentary,
+        # otherwise warmup kills trigger 1v1/clutch calls.
+        if self.should_commentate():
+            ct_alive = len(self.state.alive_ct)
+            t_alive = len(self.state.alive_t)
+            self._announce_clutch_state(ct_alive=ct_alive, t_alive=t_alive)
 
     def get_team(self, steam_id: str) -> str:
         # Try lookup by steam_id first (may be like '[U:1:6111605]' or 'BOT')
@@ -1346,6 +1384,25 @@ class Controller:
                     self.rcon(f"host_workshop_map {workshop_id}")
                 else:
                     self.say(f"'{selected}' はサポート外のマップです")
+            return
+
+        if cmd == "shufflemap":
+            current = normalize_map_name(self.state.current_map).removeprefix("de_")
+            candidates = [m for m in self.settings.available_maps if m != current]
+            if not candidates:
+                self.say("ほかに選べるマップがありません")
+                return
+            chosen = random.choice(candidates)
+            self.state.current_map = normalize_map_name(chosen)
+            display = get_map_display_name(chosen)
+            self.say("🎰 マップ抽選スタート！")
+            self.say("ドゥルルル……")
+            players = self.get_connected_players()
+            if players:
+                self.say(f"🎉 {random.choice(players)}さんに「{display}にしろ」って言われました！")
+            else:
+                self.say(f"🎉 決定！ {display}！")
+            self.rcon(f"changelevel de_{chosen}")
             return
 
         if cmd in ("coin", "cointos"):
@@ -1959,8 +2016,8 @@ class Controller:
                 "winner": winner,
                 "score": {"CT": ct_score, "T": t_score},
                 "players": {name: dict(rec) for name, rec in self.state.match_records.items()},
+                "shuffle": self.state.shuffle_info,
             })
-
         if self.state.practice_mode:
             self.say("練習モードのため、戦績・ELOは記録されません")
             logger.info("MATCH END (practice): %s の結果は記録をスキップしました", winner)

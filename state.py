@@ -34,6 +34,9 @@ class MatchState:
     silent_streaks: Dict[str, int] = field(default_factory=dict)
     headshot_kills: Dict[str, int] = field(default_factory=dict)
     round_kills: Dict[str, int] = field(default_factory=dict)
+    # Enemy kills only, for the real 5-kill ace in match history. round_kills
+    # follows the "伝説の6キル" settings (ace_kill_count / ace_include_teamkills).
+    round_enemy_kills: Dict[str, int] = field(default_factory=dict)
 
     # Alive sets (player names)
     alive_ct: Set[str] = field(default_factory=set)
@@ -155,6 +158,9 @@ class MatchState:
     # Per-match history, written out at game over (skipped in practice mode).
     match_map: Optional[str] = None
     match_records: Dict[str, dict] = field(default_factory=dict)
+    # Team balance at the last !smartshuffle/!kdshuffle, saved with the match
+    # so we can later check which metric actually predicts close games.
+    shuffle_info: Optional[dict] = None
 
     def __post_init__(self):
         # Compute derived values
@@ -188,6 +194,7 @@ class MatchState:
         self.silent_streaks.clear()
         self.headshot_kills.clear()
         self.round_kills.clear()
+        self.round_enemy_kills.clear()
 
         self.alive_ct.clear()
         self.alive_t.clear()
@@ -254,5 +261,6 @@ class MatchState:
         self.match_paused = False
         self.match_map = None
         self.match_records.clear()
+        self.shuffle_info = None
 
 

@@ -1,8 +1,9 @@
+import glob
 import json
 import logging
 import os
 import tempfile
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,12 @@ TARGETS: Dict[str, str] = {}
 PLAYER_STATS_FILE = "player_stats.json"
 TARGETS_FILE = "targets.json"
 PLAYER_STATS_SCHEMA_VERSION = 2
+
+# Kills/deaths from finished seasons (season_*/player_stats.json, written by
+# new_season.py). Team balancing uses career K/D so it still has a skill
+# signal right after a season reset.
+SEASON_ARCHIVE_GLOB = os.path.join("season_*", "player_stats.json")
+CAREER_BASE: Dict[str, Tuple[int, int]] = {}
 
 
 def _atomic_write_json(path: str, payload: dict) -> None:
@@ -52,6 +59,7 @@ def load_stats() -> None:
     if not os.path.exists(PLAYER_STATS_FILE):
         PLAYER_STATS.clear()
         logger.info("player stats file not found; starting with empty stats")
+        load_career_base()
         return
 
     with open(PLAYER_STATS_FILE, "r", encoding="utf-8") as f:
@@ -60,6 +68,22 @@ def load_stats() -> None:
     PLAYER_STATS.clear()
     PLAYER_STATS.update(_normalize_stats_payload(raw))
     logger.info("loaded player stats: %d players", len(PLAYER_STATS))
+    load_career_base()
+
+
+def load_career_base() -> None:
+    """Sum kills/deaths from archived seasons into CAREER_BASE."""
+    CAREER_BASE.clear()
+    for path in sorted(glob.glob(SEASON_ARCHIVE_GLOB)):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                players = _normalize_stats_payload(json.load(f))
+        except (OSError, json.JSONDecodeError):
+            logger.exception("failed to read archived season stats: %s", path)
+            continue
+        for name, stats in players.items():
+            k, d = CAREER_BASE.get(name.upper(), (0, 0))
+            CAREER_BASE[name.upper()] = (k + stats.get("kills", 0), d + stats.get("deaths", 0))
 
 
 def save_stats() -> None:
@@ -135,7 +159,15 @@ def get_deaths(player: str) -> int:
     return PLAYER_STATS.get(player.upper(), {}).get("deaths", 0)
 
 
-def get_kd_ratio(player: str) -> float:
-    k = get_kills(player)
-    d = get_deaths(player)
+def _kd(k: int, d: int) -> float:
     return k / d if d > 0 else float(k) if k > 0 else 1.0
+
+
+def get_kd_ratio(player: str) -> float:
+    return _kd(get_kills(player), get_deaths(player))
+
+
+def get_career_kd_ratio(player: str) -> float:
+    """K/D over all seasons (archived + current)."""
+    base_k, base_d = CAREER_BASE.get(player.upper(), (0, 0))
+    return _kd(base_k + get_kills(player), base_d + get_deaths(player))

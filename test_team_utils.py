@@ -1,6 +1,7 @@
 import unittest
+from unittest import mock
 
-from team_utils import balanced_shuffle
+from team_utils import balanced_shuffle, smart_shuffle_balanced
 
 
 class TeamUtilsTests(unittest.TestCase):
@@ -29,6 +30,23 @@ class TeamUtilsTests(unittest.TestCase):
 
         self.assertEqual({len(team_ct), len(team_t)}, {4, 5})
 
+    def test_smart_shuffle_balances_career_kd(self) -> None:
+        kd = {"p0": 2.0, "p1": 1.8, "p2": 1.0, "p3": 1.0, "p4": 0.4, "p5": 0.2}
+        with mock.patch("team_utils.get_career_kd_ratio", side_effect=kd.__getitem__):
+            for _ in range(20):
+                team1, team2 = smart_shuffle_balanced(list(kd))
+                gap = abs(sum(kd[p] for p in team1) - sum(kd[p] for p in team2))
+                self.assertLessEqual(gap, 0.1 + 1e-9)
+
+    def test_smart_shuffle_varies_lineup_among_near_ties(self) -> None:
+        players = [f"p{i}" for i in range(10)]
+        seen = set()
+        with mock.patch("team_utils.get_career_kd_ratio", return_value=1.0):
+            for _ in range(30):
+                team1, _ = smart_shuffle_balanced(players)
+                seen.add(frozenset(team1))
+
+        self.assertGreater(len(seen), 1)
 
 if __name__ == "__main__":
     unittest.main()

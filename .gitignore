@@ -18,3 +18,5 @@ player_elo.json
 
 # Optional local launch scripts
 *.bat
+match_history.json
+season_*/
