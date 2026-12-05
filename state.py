@@ -51,6 +51,7 @@ class MatchState:
     clutch_active: bool = False
     clutch_player: Optional[str] = None
     clutch_enemy_count: int = 0
+    clutch_team: Optional[str] = None
 
     # Misc flags
     tkm_connected: bool = False
@@ -209,6 +210,7 @@ class MatchState:
         self.clutch_active = False
         self.clutch_player = None
         self.clutch_enemy_count = 0
+        self.clutch_team = None
 
         self.tkm_connected = False
         self.awp_tkm_announced = False

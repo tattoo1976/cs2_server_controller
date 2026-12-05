@@ -345,42 +345,39 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(messages, [])
         self.assertFalse(controller.state.one_v_one_announced)
 
-    def test_low_elo_kill_on_high_elo_player_announces_upset_once(self) -> None:
+    def test_clutch_win_by_last_kill_announces_daikinboshi_once(self) -> None:
         controller, _, messages = self.make_controller()
         controller.state.live_started = True
         controller.state.commentary_enabled = True
         controller.state.round_number = 4
-        controller.state.alive_ct = {"low"}
-        controller.state.alive_t = {"high", "high2"}
-        controller.state.steam_to_name = {
-            "[U:1:111]": "low",
-            "[U:1:222]": "high",
-            "[U:1:333]": "high2",
-        }
-        controller.state.player_teams = {
-            "low": "CT",
-            "high": "TERRORIST",
-            "high2": "TERRORIST",
-        }
+        controller.state.steam_to_name = {"[U:1:111]": "solo", "[U:1:222]": "t1", "[U:1:333]": "t2"}
+        controller.state.name_to_steam = {"solo": "[U:1:111]", "t1": "[U:1:222]", "t2": "[U:1:333]"}
+        controller.state.player_teams = {"solo": "CT", "t1": "TERRORIST", "t2": "TERRORIST"}
+        controller.state.alive_ct = {"solo"}
+        controller.state.alive_t = {"t1", "t2"}
 
-        elo_values = {"low": 900, "high": 1200, "high2": 1250}
+        with mock.patch("controller.random.choice", side_effect=lambda seq: seq[0]):
+            controller._announce_clutch_state(ct_alive=1, t_alive=2)
+            for victim, sid in (("t1", "222"), ("t2", "333")):
+                line = f'"solo<2><[U:1:111]><CT>" killed "{victim}<3><[U:1:{sid}]><TERRORIST>" with "ak47"'
+                controller.handle_kill(line, KILL_REGEX.search(line))  # type: ignore[arg-type]
 
-        with mock.patch("controller.get_elo", side_effect=lambda player: elo_values[player]), mock.patch(
-            "controller.random.choice", side_effect=lambda seq: seq[0]
-        ):
-            line = '"low<2><[U:1:111]><CT>" killed "high<3><[U:1:222]><TERRORIST>" with "ak47"'
-            match = KILL_REGEX.search(line)
-            self.assertIsNotNone(match)
-            controller.handle_kill(line, match)  # type: ignore[arg-type]
+        wins = [m for m in messages if "大金星" in m]
+        self.assertEqual(wins, ["実況: solo、1v2 のクラッチ成功！これは大金星だーー！"])
 
-            controller.state.alive_t = {"high2"}
-            line = '"low<2><[U:1:111]><CT>" killed "high2<4><[U:1:333]><TERRORIST>" with "ak47"'
-            match = KILL_REGEX.search(line)
-            self.assertIsNotNone(match)
-            controller.handle_kill(line, match)  # type: ignore[arg-type]
+    def test_clutch_player_dying_is_not_a_clutch_win(self) -> None:
+        controller, _, messages = self.make_controller()
+        controller.state.live_started = True
+        controller.state.commentary_enabled = True
+        controller.state.alive_ct = {"solo"}
+        controller.state.alive_t = {"t1", "t2"}
+        controller._announce_clutch_state(ct_alive=1, t_alive=2)
+        messages.clear()
 
-        upset_messages = [msg for msg in messages if "大金星" in msg]
-        self.assertEqual(upset_messages, ["low が格上の high を撃破。これは大金星。"])
+        controller.state.alive_ct.clear()  # solo died
+        controller._announce_clutch_win("t1")
+
+        self.assertEqual(messages, [])
 
     def test_score_flow_announces_streak(self) -> None:
         controller, _, messages = self.make_controller()

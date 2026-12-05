@@ -95,10 +95,16 @@ TEAM_KILL_INSIGHT_MESSAGES = [
     "{player}、フラッシュもそうですが、味方の位置は常に頭に入れておくべきですね。",
 ]
 
-ELO_UPSET_MESSAGES = [
-    "{killer} が格上の {victim} を撃破！これは大金星だーー！",
-    "ELO差をひっくり返したーー！{killer}、ナイスピック！",
-    "{killer} が {victim} を落とした！番狂わせの一発だ！",
+CLUTCH_WIN_MESSAGES = [
+    "{player}、1v{count} のクラッチ成功！これは大金星だーー！",
+    "{player} がやり切ったーー！1v{count} をひっくり返す大金星！",
+    "信じられない！{player}、1v{count} を1人で制したーー！",
+]
+
+CLUTCH_WIN_INSIGHT_MESSAGES = [
+    "数的不利でも1人ずつ確実に。お手本のようなクラッチでした。",
+    "焦らず時間を使えていましたね。見事です。",
+    "{player}、この1ラウンドはチームにとって大きいですよ。",
 ]
 
 HELP_MESSAGES = [

@@ -21,6 +21,8 @@ from cheers import (
     REACTION_MESSAGES,
     CLUTCH_MESSAGES,
     CLUTCH_INSIGHT_MESSAGES,
+    CLUTCH_WIN_MESSAGES,
+    CLUTCH_WIN_INSIGHT_MESSAGES,
     ONE_VS_ONE_MESSAGES,
     ONE_VS_ONE_INSIGHT_MESSAGES,
     HEADSHOT_STREAK_MESSAGES,
@@ -1009,6 +1011,7 @@ class Controller:
         self.state.clutch_active = False
         self.state.clutch_player = None
         self.state.clutch_enemy_count = 0
+        self.state.clutch_team = None
         self.state.one_v_one_announced = False
         self.state.last_kill_time = time.time()
         self.state.round_awp_taunt_sent = False
@@ -1074,6 +1077,7 @@ class Controller:
             self.state.clutch_active = True
             self.state.clutch_player = candidates[0]
             self.state.clutch_enemy_count = t_alive
+            self.state.clutch_team = TEAM_CT
             commentary, insight = self._pick_pair(CLUTCH_MESSAGES, CLUTCH_INSIGHT_MESSAGES, "clutch")
             self._say_duo(
                 commentary.format(player=self.state.clutch_player, count=t_alive),
@@ -1089,6 +1093,7 @@ class Controller:
             self.state.clutch_active = True
             self.state.clutch_player = candidates[0]
             self.state.clutch_enemy_count = ct_alive
+            self.state.clutch_team = TEAM_T
             commentary, insight = self._pick_pair(CLUTCH_MESSAGES, CLUTCH_INSIGHT_MESSAGES, "clutch")
             self._say_duo(
                 commentary.format(player=self.state.clutch_player, count=ct_alive),
@@ -1307,6 +1312,30 @@ class Controller:
             ct_alive = len(self.state.alive_ct)
             t_alive = len(self.state.alive_t)
             self._announce_clutch_state(ct_alive=ct_alive, t_alive=t_alive)
+            self._announce_clutch_win(killer)
+
+    def _announce_clutch_win(self, killer: str) -> None:
+        """大金星 call when the 1vN clutch player kills the last enemy.
+
+        Only wins by elimination; a clutch won by bomb defuse/explosion isn't
+        visible from kills. Deliberately not based on ELO/K/D gaps, which
+        would read as "the weak player got lucky".
+        """
+        player = self.state.clutch_player
+        if not player or player.upper() != killer.upper():
+            return
+        if self.state.clutch_team == TEAM_CT:
+            enemies_left = self.state.alive_t
+        elif self.state.clutch_team == TEAM_T:
+            enemies_left = self.state.alive_ct
+        else:
+            return
+        if enemies_left:
+            return
+        count = self.state.clutch_enemy_count
+        self.state.clutch_player = None  # announce once
+        commentary, insight = self._pick_pair(CLUTCH_WIN_MESSAGES, CLUTCH_WIN_INSIGHT_MESSAGES, "clutch_win")
+        self._say_duo(commentary.format(player=player, count=count), insight.format(player=player, count=count))
 
     def get_team(self, steam_id: str) -> str:
         # Try lookup by steam_id first (may be like '[U:1:6111605]' or 'BOT')
