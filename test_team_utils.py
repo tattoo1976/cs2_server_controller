@@ -32,7 +32,7 @@ class TeamUtilsTests(unittest.TestCase):
 
     def test_smart_shuffle_balances_career_kd(self) -> None:
         kd = {"p0": 2.0, "p1": 1.8, "p2": 1.0, "p3": 1.0, "p4": 0.4, "p5": 0.2}
-        with mock.patch("team_utils.get_career_kd_ratio", side_effect=kd.__getitem__):
+        with mock.patch("team_utils.get_balance_kd", side_effect=kd.__getitem__):
             for _ in range(20):
                 team1, team2 = smart_shuffle_balanced(list(kd))
                 gap = abs(sum(kd[p] for p in team1) - sum(kd[p] for p in team2))
@@ -41,7 +41,7 @@ class TeamUtilsTests(unittest.TestCase):
     def test_smart_shuffle_varies_lineup_among_near_ties(self) -> None:
         players = [f"p{i}" for i in range(10)]
         seen = set()
-        with mock.patch("team_utils.get_career_kd_ratio", return_value=1.0):
+        with mock.patch("team_utils.get_balance_kd", return_value=1.0):
             for _ in range(30):
                 team1, _ = smart_shuffle_balanced(players)
                 seen.add(frozenset(team1))

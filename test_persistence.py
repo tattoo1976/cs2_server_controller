@@ -107,6 +107,40 @@ class PersistenceTests(unittest.TestCase):
                 self.assertAlmostEqual(player_stats.get_career_kd_ratio("alice"), 100 / 60)
             player_stats.CAREER_BASE.clear()
 
+    def test_renamed_player_keeps_stats_elo_and_career_kd(self) -> None:
+        sid = "[U:1:346393628]"
+        with mock.patch.dict(player_stats.PLAYER_STATS, {
+                    "OLDNAME": {"wins": 5, "losses": 0, "steam_id": sid, "omikuji": {"date": "x"}},
+                    "NEWNAME": {"wins": 3, "losses": 2, "kills": 97, "deaths": 62, "steam_id": sid},
+                    "OTHER": {"wins": 1, "losses": 1, "steam_id": "[U:1:1]"}}, clear=True), \
+                mock.patch.dict(player_elo.PLAYER_ELO, {"OLDNAME": 1125, "NEWNAME": 1025, "OTHER": 1000}, clear=True), \
+                mock.patch.object(player_elo, "save_elo"):
+            merged = player_stats.merge_renamed_player("newname", sid)
+            player_elo.merge_renamed_elo("newname", merged)
+            self.assertEqual(merged, ["OLDNAME"])
+            self.assertEqual(player_stats.PLAYER_STATS["NEWNAME"], {
+                "wins": 8, "losses": 2, "kills": 97, "deaths": 62, "steam_id": sid, "omikuji": {"date": "x"}})
+            self.assertNotIn("OLDNAME", player_stats.PLAYER_STATS)
+            # Flat ELO 1000+25*(8-2): each name's gain is carried over.
+            self.assertEqual(player_elo.PLAYER_ELO, {"NEWNAME": 1150, "OTHER": 1000})
+            self.assertEqual(player_stats.merge_renamed_player("newname", sid), [])
+
+            # Career K/D from an archived season follows the steam id, not the name.
+            player_stats.CAREER_BASE_BY_STEAM[sid] = (100, 50)
+            try:
+                self.assertAlmostEqual(player_stats.get_career_kd_ratio("newname"), 197 / 112)
+            finally:
+                player_stats.CAREER_BASE_BY_STEAM.clear()
+
+    def test_balance_kd_shrinks_small_samples_toward_one(self) -> None:
+        with mock.patch.dict(player_stats.PLAYER_STATS, {
+                    "NEWBIE": {"kills": 17, "deaths": 4}, "REGULAR": {"kills": 609, "deaths": 832}}, clear=True):
+            player_stats.CAREER_BASE.clear()
+            player_stats.CAREER_BASE_BY_STEAM.clear()
+            self.assertAlmostEqual(player_stats.get_balance_kd("newbie"), 167 / 154)  # raw 4.25
+            self.assertAlmostEqual(player_stats.get_balance_kd("regular"), 759 / 982)  # raw 0.73
+            self.assertEqual(player_stats.get_balance_kd("nobody"), 1.0)
+
     def test_new_season_archives_and_resets(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

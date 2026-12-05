@@ -266,7 +266,7 @@ class ControllerTests(unittest.TestCase):
         kd = {"A": 1.5, "B": 0.5, "C": 1.2, "D": 0.9}
 
         with mock.patch("controller.get_elo", side_effect=lambda p: elo[p]), \
-                mock.patch("controller.get_career_kd_ratio", side_effect=lambda p: kd[p]), \
+                mock.patch("controller.get_balance_kd", side_effect=lambda p: kd[p]), \
                 mock.patch("controller.assign_teams"):
             controller._apply_team_shuffle(["A", "B"], ["C", "D"], label="Smart")
 
@@ -285,6 +285,42 @@ class ControllerTests(unittest.TestCase):
 
         controller._record_match_kill("ace", "CT", "t4", "TERRORIST", "ak47", False, False, False)
         self.assertEqual(controller.state.match_records["ACE"]["aces"], 1)
+
+    def test_match_record_credits_only_first_kill_of_round_as_entry(self) -> None:
+        controller, _, _ = self.make_controller()
+
+        controller._record_match_kill("ct1", "CT", "t1", "TERRORIST", "ak47", False, False, False)
+        controller._record_match_kill("t2", "TERRORIST", "ct1", "CT", "ak47", False, False, False)
+        records = controller.state.match_records
+        self.assertEqual((records["CT1"]["entry_kills"], records["T1"]["entry_deaths"]), (1, 1))
+        self.assertEqual((records["T2"]["entry_kills"], records["CT1"]["entry_deaths"]), (0, 0))
+
+        # Next round: a teamkill opens it, so nobody gets the entry.
+        controller.state.round_entry_taken = False
+        controller._record_match_kill("t2", "TERRORIST", "t1", "TERRORIST", "ak47", True, False, False)
+        controller._record_match_kill("ct1", "CT", "t2", "TERRORIST", "ak47", False, False, False)
+        self.assertEqual(records["CT1"]["entry_kills"], 1)
+        self.assertEqual(records["T1"]["entry_deaths"], 1)
+
+    def test_kills_before_live_on_3_log_line_are_not_counted(self) -> None:
+        controller, _, _ = self.make_controller()
+        # !lo3 sets live_started before the queued countdown log lines are read.
+        controller.state.live_started = True
+        controller.state.player_teams = {"BRAD": "CT", "t1": "TERRORIST"}
+        kill = ('L 11/29/2026 - 01:15:11: "brad<2><[U:1:111]><CT>" '
+                'killed "t1<3><[U:1:222]><TERRORIST>" with "ak47"')
+
+        with mock.patch("controller.increment_kills") as inc_kills, \
+                mock.patch("controller.increment_deaths") as inc_deaths:
+            controller.handle_line(kill)  # during the mp_restartgame countdown
+            self.assertEqual((inc_kills.call_count, inc_deaths.call_count), (0, 0))
+            self.assertEqual(controller.state.match_records, {})
+
+            controller.handle_line('L 11/29/2026 - 01:15:12: "Console<0>" say ""Live on 3! GLHF!""')
+            controller.handle_line(kill)
+            inc_kills.assert_called_once_with("brad")
+            inc_deaths.assert_called_once_with("t1")
+            self.assertEqual(controller.state.match_records["BRAD"]["kills"], 1)
 
     def test_warmup_kill_does_not_announce_one_v_one(self) -> None:
         controller, _, messages = self.make_controller()

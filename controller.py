@@ -43,7 +43,7 @@ from messages import (
     ROUND_CONTEXT_MESSAGES,
     OPENING_PLAYER_DUEL_MESSAGES,
 )
-from player_elo import get_all_elo, get_elo, load_elo, save_elo, update_elo, ensure_players_initialized
+from player_elo import get_all_elo, get_elo, load_elo, save_elo, update_elo, ensure_players_initialized, merge_renamed_elo
 from match_history import append_match
 from player_stats import (
     PLAYER_STATS,
@@ -54,11 +54,12 @@ from player_stats import (
     save_targets,
     is_bot,
     increment_kills,
+    merge_renamed_player,
     increment_deaths,
     get_kills,
     get_deaths,
     get_kd_ratio,
-    get_career_kd_ratio,
+    get_balance_kd,
 )
 from state import MatchState
 from runtime_config import RuntimeConfig, load_runtime_config
@@ -124,6 +125,9 @@ MATCH_STATUS_RE = re.compile(r'MatchStatus: Score: \d+:\d+ on map ".*?" RoundsPl
 # A real ace (all 5 enemies in one round) for match history. Separate from
 # settings.ace_kill_count, which drives the joke "伝説の6キル" announcement.
 ACE_KILL_COUNT = 5
+# Our own "Live on 3! GLHF!" echoed back in the server log. Kills logged before
+# it happened during the mp_restartgame countdown and must not count as stats.
+LIVE_ON_3_LOG_MARKER = '"Console<0>" say ""Live on 3! GLHF!""'
 MAP_CHANGE_RE = re.compile(r'Loading map "([^\"]+)"')
 ROUND_START_RE = re.compile(r'Round_Start|Starting Freeze period', re.IGNORECASE)
 # Reliable signal that we're back in pre-match warmup. If a previous match
@@ -406,7 +410,7 @@ class Controller:
             return {
                 "players": list(team),
                 "elo": round(sum(get_elo(p) for p in team) / len(team)),
-                "kd": round(sum(get_career_kd_ratio(p) for p in team) / len(team), 2),
+                "kd": round(sum(get_balance_kd(p) for p in team) / len(team), 2),
             }
         return {"CT": summarize(team_ct), "T": summarize(team_t)}
 
@@ -485,15 +489,25 @@ class Controller:
         records = self.state.match_records
 
         def entry(name: str) -> dict:
-            return records.setdefault(name.upper(), {"kills": 0, "deaths": 0, "aces": 0, "weapons": {}, "team": None})
+            return records.setdefault(name.upper(), {"kills": 0, "deaths": 0, "aces": 0, "entry_kills": 0,
+                                                     "entry_deaths": 0, "weapons": {}, "team": None})
+
+        # The round's first kill is the entry duel. A teamkill or bot kill still
+        # uses it up, it just credits nobody.
+        is_entry = not self.state.round_entry_taken
+        self.state.round_entry_taken = True
 
         if not victim_is_bot:
             ventry = entry(victim)
             ventry["deaths"] += 1
             ventry["team"] = victim_team
+            if is_entry and not killer_is_bot and not is_teamkill:
+                ventry["entry_deaths"] += 1
         if not killer_is_bot and not is_teamkill:
             kentry = entry(killer)
             kentry["kills"] += 1
+            if is_entry:
+                kentry["entry_kills"] += 1
             kentry["team"] = killer_team
             w = weapon.lower()
             kentry["weapons"][w] = kentry["weapons"].get(w, 0) + 1
@@ -599,7 +613,12 @@ class Controller:
         if not (player_name and steam_id and STEAM_ID_RE.match(steam_id)):
             return
         name = player_name.upper()
+        old_names = merge_renamed_player(name, steam_id)
+        if old_names:
+            merge_renamed_elo(name, old_names)
         stats = PLAYER_STATS.setdefault(name, {"wins": 0, "losses": 0})
+        stats.setdefault("wins", 0)
+        stats.setdefault("losses", 0)
         if stats.get("steam_id") != steam_id:
             stats["steam_id"] = steam_id
 
@@ -983,6 +1002,7 @@ class Controller:
         self.state.kill_streaks.clear()
         self.state.round_kills.clear()
         self.state.round_enemy_kills.clear()
+        self.state.round_entry_taken = False
         self.state.round_weapons_ct.clear()
         self.state.round_weapons_t.clear()
         self.state.round_comment_keys.clear()
@@ -1199,7 +1219,7 @@ class Controller:
         victim_is_bot = self._is_bot_player(victim, victim_steam_id)
         is_teamkill = (killer_team == victim_team)
 
-        if self.state.live_started and not self.state.practice_mode:
+        if self.state.live_started and self.state.stats_counting and not self.state.practice_mode:
             if not victim_is_bot:
                 increment_deaths(victim)
             if not killer_is_bot and not is_teamkill:
@@ -1542,6 +1562,7 @@ class Controller:
             self.state.t_players = list(self.state.alive_t)
             ct_players = [p for p, team in self.state.player_teams.items() if team == TEAM_CT]
             t_players = [p for p, team in self.state.player_teams.items() if team == TEAM_T]
+            self.state.stats_counting = False
             self.say("Live on 3... 準備してください")
 
             self.state.player_teams = self.state.temp_player_teams.copy()
@@ -2207,6 +2228,10 @@ class Controller:
                 self.json_buffer.append(content)
                 logger.debug("抽出JSON: %s", content)
             return
+
+        if LIVE_ON_3_LOG_MARKER in line:
+            # Only now has the countdown really ended; see handle_kill.
+            self.state.stats_counting = True
 
         if self._dispatch_line_event(line):
             return

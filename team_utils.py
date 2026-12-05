@@ -3,7 +3,7 @@ import random
 import itertools
 import logging
 from player_elo import get_elo
-from player_stats import get_steam_id, get_career_kd_ratio
+from player_stats import get_steam_id, get_balance_kd
 from rcon_utils import rcon
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def smart_shuffle_balanced(players):
         for combo in itertools.combinations(others, size - 1):
             team1 = [anchor] + list(combo)
             team2 = [p for p in others if p not in combo]
-            gap = abs(sum(get_career_kd_ratio(p) for p in team1) - sum(get_career_kd_ratio(p) for p in team2))
+            gap = abs(sum(get_balance_kd(p) for p in team1) - sum(get_balance_kd(p) for p in team2))
             splits.append((gap, team1, team2))
 
     best_gap = min(s[0] for s in splits)
@@ -75,7 +75,7 @@ def smart_shuffle_balanced(players):
 
 def kd_shuffle_balanced(players):
     """通算K/D比の合計差が最小になる2チーム分割を返す。"""
-    return balanced_shuffle(players, get_career_kd_ratio)
+    return balanced_shuffle(players, get_balance_kd)
 
 
 def wingman_shuffle_balanced(players):

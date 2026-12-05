@@ -37,6 +37,11 @@ class MatchState:
     # Enemy kills only, for the real 5-kill ace in match history. round_kills
     # follows the "伝説の6キル" settings (ace_kill_count / ace_include_teamkills).
     round_enemy_kills: Dict[str, int] = field(default_factory=dict)
+    # Whether this round's first kill (the entry) has happened yet.
+    round_entry_taken: bool = False
+    # Kills count toward stats only after our "Live on 3! GLHF!" shows up in
+    # the server log, so kills during the !lo3 restart countdown are ignored.
+    stats_counting: bool = False
 
     # Alive sets (player names)
     alive_ct: Set[str] = field(default_factory=set)
@@ -195,6 +200,8 @@ class MatchState:
         self.headshot_kills.clear()
         self.round_kills.clear()
         self.round_enemy_kills.clear()
+        self.round_entry_taken = False
+        self.stats_counting = False
 
         self.alive_ct.clear()
         self.alive_t.clear()

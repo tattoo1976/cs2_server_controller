@@ -20,3 +20,4 @@ player_elo.json
 *.bat
 match_history.json
 season_*/
+backup_*/

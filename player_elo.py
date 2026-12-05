@@ -142,3 +142,16 @@ def ensure_players_initialized(players: list[str], default_elo: int = 1000) -> l
 def is_bot(name: str) -> bool:
     u = name.upper()
     return u.startswith("BOT") or u == "BOT"
+
+
+def merge_renamed_elo(new_name: str, old_names: list[str], base: int = 1000) -> None:
+    """Carry old names' rating gains/losses over to new_name (see merge_renamed_player)."""
+    new = new_name.upper()
+    olds = [o.upper() for o in old_names if o.upper() in PLAYER_ELO and o.upper() != new]
+    if not olds:
+        return
+    merged = PLAYER_ELO.get(new, base)
+    for old in olds:
+        merged += PLAYER_ELO.pop(old) - base
+    PLAYER_ELO[new] = merged
+    save_elo()

@@ -19,6 +19,11 @@ PLAYER_STATS_SCHEMA_VERSION = 2
 # signal right after a season reset.
 SEASON_ARCHIVE_GLOB = os.path.join("season_*", "player_stats.json")
 CAREER_BASE: Dict[str, Tuple[int, int]] = {}
+# Same sums keyed by steam id, so a player who renamed keeps their career K/D.
+CAREER_BASE_BY_STEAM: Dict[str, Tuple[int, int]] = {}
+
+# Counters added together when an old name's record is folded into a new one.
+MERGE_COUNTERS = ("wins", "losses", "kills", "deaths")
 
 
 def _atomic_write_json(path: str, payload: dict) -> None:
@@ -74,6 +79,7 @@ def load_stats() -> None:
 def load_career_base() -> None:
     """Sum kills/deaths from archived seasons into CAREER_BASE."""
     CAREER_BASE.clear()
+    CAREER_BASE_BY_STEAM.clear()
     for path in sorted(glob.glob(SEASON_ARCHIVE_GLOB)):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -84,6 +90,10 @@ def load_career_base() -> None:
         for name, stats in players.items():
             k, d = CAREER_BASE.get(name.upper(), (0, 0))
             CAREER_BASE[name.upper()] = (k + stats.get("kills", 0), d + stats.get("deaths", 0))
+            steam_id = stats.get("steam_id")
+            if steam_id:
+                k, d = CAREER_BASE_BY_STEAM.get(steam_id, (0, 0))
+                CAREER_BASE_BY_STEAM[steam_id] = (k + stats.get("kills", 0), d + stats.get("deaths", 0))
 
 
 def save_stats() -> None:
@@ -167,7 +177,52 @@ def get_kd_ratio(player: str) -> float:
     return _kd(get_kills(player), get_deaths(player))
 
 
+def _career_base(player: str) -> Tuple[int, int]:
+    """Archived kills/deaths, by steam id first so renames keep their history."""
+    steam_id = get_steam_id(player)
+    if steam_id in CAREER_BASE_BY_STEAM:
+        return CAREER_BASE_BY_STEAM[steam_id]
+    return CAREER_BASE.get(player.upper(), (0, 0))
+
+
 def get_career_kd_ratio(player: str) -> float:
     """K/D over all seasons (archived + current)."""
-    base_k, base_d = CAREER_BASE.get(player.upper(), (0, 0))
+    base_k, base_d = _career_base(player)
     return _kd(base_k + get_kills(player), base_d + get_deaths(player))
+
+
+# Team balancing pretends everyone also went K/D 1.0 over about 10 matches
+# (150 deaths). Without it, a newcomer's 17-4 first match (K/D 4.25) made
+# fair teams impossible; regulars with 500+ deaths barely move.
+BALANCE_KD_PRIOR_DEATHS = 150
+
+
+def get_balance_kd(player: str) -> float:
+    """Career K/D shrunk toward 1.0 for players with few matches."""
+    base_k, base_d = _career_base(player)
+    k = base_k + get_kills(player) + BALANCE_KD_PRIOR_DEATHS
+    d = base_d + get_deaths(player) + BALANCE_KD_PRIOR_DEATHS
+    return k / d
+
+
+def merge_renamed_player(new_name: str, steam_id: str) -> list[str]:
+    """Fold records kept under other names with this steam id into new_name.
+
+    Stats are keyed by name, so a player who changes their Steam name would
+    otherwise start over. Returns the old names that were merged (upper-case).
+    """
+    new = new_name.upper()
+    old_names = [n for n, s in PLAYER_STATS.items() if n != new and s.get("steam_id") == steam_id]
+    if not old_names:
+        return []
+    target = PLAYER_STATS.setdefault(new, {})
+    for old in old_names:
+        old_stats = PLAYER_STATS.pop(old)
+        for key in MERGE_COUNTERS:
+            if key in old_stats or key in target:
+                target[key] = target.get(key, 0) + old_stats.get(key, 0)
+        for key, value in old_stats.items():
+            target.setdefault(key, value)
+    target["steam_id"] = steam_id
+    logger.info("merged renamed player %s into %s (%s)", old_names, new, steam_id)
+    return old_names
