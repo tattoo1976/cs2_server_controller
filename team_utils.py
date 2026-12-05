@@ -28,6 +28,10 @@ def balanced_shuffle(players, rating_fn):
                 best_diff = diff
                 best_split = (list(team1), team2)
 
+    # The search finds splits with players[0] in team1 first, and callers put
+    # team1 on CT, so without a coin flip the same player would always start CT.
+    if random.random() < 0.5:
+        best_split = (best_split[1], best_split[0])
     return best_split
 
 

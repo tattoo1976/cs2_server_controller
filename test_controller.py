@@ -2,6 +2,7 @@ import time
 import unittest
 from unittest import mock
 
+from cheers import ONE_VS_ONE_MESSAGES
 from controller import Controller, KILL_REGEX
 from runtime_config import RuntimeConfig
 from state import MatchState
@@ -90,7 +91,9 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(controller.state.side_switch_announced)
         self.assertEqual(controller.state.player_teams["alice"], "TERRORIST")
         self.assertEqual(controller.state.player_teams["bob"], "CT")
-        self.assertEqual(len(messages), 1)
+        # One 実況 -> 解説 -> 実況 exchange.
+        self.assertEqual(len(messages), 3)
+        self.assertIn("サイドチェンジ", messages[0])
 
     def test_overtime_side_switch_at_round_28(self) -> None:
         controller, _, messages = self.make_controller()
@@ -187,7 +190,8 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(controller.state.clutch_active)
         self.assertEqual(controller.state.clutch_player, "ct_one")
         self.assertEqual(controller.state.clutch_enemy_count, 3)
-        self.assertEqual(len(messages), 1)
+        # One 実況 -> 解説 -> 実況 exchange.
+        self.assertEqual(len(messages), 3)
 
     def test_one_v_one_announced_after_clutch(self) -> None:
         controller, _, messages = self.make_controller()
@@ -202,7 +206,8 @@ class ControllerTests(unittest.TestCase):
 
         self.assertTrue(controller.state.clutch_active)
         self.assertTrue(controller.state.one_v_one_announced)
-        self.assertEqual(len(messages), 2)
+        # Two 実況 -> 解説 -> 実況 exchanges: the clutch, then the 1v1.
+        self.assertEqual(len(messages), 6)
 
     def test_bot_killer_is_not_added_to_alive_sets(self) -> None:
         controller, _, _ = self.make_controller()
@@ -539,8 +544,10 @@ class ControllerTests(unittest.TestCase):
         ) as ensure_mock:
             controller.handle_chat_command("tattoo", "[U:1:6111605]", "CT", "smartshuffle", "")
 
-        smart_mock.assert_called_once_with(players)
-        ensure_mock.assert_called_once_with(players, 1000)
+        # get_connected_players returns names upper-cased, like the stats keys.
+        upper = [p.upper() for p in players]
+        smart_mock.assert_called_once_with(upper)
+        ensure_mock.assert_called_once_with(upper, 1000)
         assign_mock.assert_called_once()
 
     def test_lo3_limits_overtime_to_one_period(self) -> None:
@@ -565,7 +572,9 @@ class ControllerTests(unittest.TestCase):
 
         self.assertEqual(controller.state.player_teams["alice"], "TERRORIST")
         self.assertEqual(controller.state.player_teams["bob"], "CT")
-        self.assertEqual(len(messages), 1)
+        # One 実況 -> 解説 -> 実況 exchange.
+        self.assertEqual(len(messages), 3)
+        self.assertIn("サイドチェンジ", messages[0])
 
     def test_idle_commentary_has_cooldown(self) -> None:
         settings = RuntimeConfig(
@@ -598,7 +607,7 @@ class ControllerTests(unittest.TestCase):
         with mock.patch("controller.random.choice", side_effect=lambda seq: seq[0]):
             controller.check_idle()
 
-        self.assertEqual(messages, ["1v1、最後の読み合い。"])
+        self.assertEqual(messages, [f"実況: {ONE_VS_ONE_MESSAGES[0]}"])
 
     def test_round_context_full_buy_commentary(self) -> None:
         settings = RuntimeConfig(
