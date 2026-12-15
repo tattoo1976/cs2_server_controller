@@ -2,6 +2,15 @@ import unittest
 from unittest import mock
 
 from team_utils import balanced_shuffle, smart_shuffle_balanced
+from test_support import isolate_data_files, restore_data_files
+
+
+def setUpModule() -> None:
+    isolate_data_files()
+
+
+def tearDownModule() -> None:
+    restore_data_files()
 
 
 class TeamUtilsTests(unittest.TestCase):

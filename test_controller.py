@@ -7,6 +7,15 @@ from controller import Controller, KILL_REGEX
 from runtime_config import RuntimeConfig
 from state import MatchState
 from tactics import normalize_map_name
+from test_support import isolate_data_files, restore_data_files
+
+
+def setUpModule() -> None:
+    isolate_data_files()
+
+
+def tearDownModule() -> None:
+    restore_data_files()
 
 
 class ControllerTests(unittest.TestCase):

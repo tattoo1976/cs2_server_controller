@@ -7,6 +7,15 @@ from unittest import mock
 import new_season
 import player_elo
 import player_stats
+from test_support import isolate_data_files, restore_data_files
+
+
+def setUpModule() -> None:
+    isolate_data_files()
+
+
+def tearDownModule() -> None:
+    restore_data_files()
 
 
 class PersistenceTests(unittest.TestCase):

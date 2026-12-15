@@ -1,6 +1,15 @@
 ﻿import unittest
 
 from controller import CHAT_CMD_RE
+from test_support import isolate_data_files, restore_data_files
+
+
+def setUpModule() -> None:
+    isolate_data_files()
+
+
+def tearDownModule() -> None:
+    restore_data_files()
 
 
 class ChatRegexTests(unittest.TestCase):
