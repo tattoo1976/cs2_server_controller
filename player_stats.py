@@ -200,6 +200,7 @@ BALANCE_KD_PRIOR_DEATHS = 150
 # prior: real kills/deaths take over after ~10 matches, so a wrong guess fades.
 BALANCE_KD_PRIOR_BY_STEAM: Dict[str, float] = {
     "[U:1:320368]": 1.10,  # ITOSIN: ex-CS1.6 Japan national player, new to our maps (2026-12)
+    "[U:1:346393628]": 1.50,  # FEMBOYネコチヤン(紫): real K/D 1.74, 11-2 while balanced as 1.29 (2026-12)
 }
 
 
