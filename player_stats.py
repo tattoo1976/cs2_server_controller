@@ -196,11 +196,18 @@ def get_career_kd_ratio(player: str) -> float:
 # fair teams impossible; regulars with 500+ deaths barely move.
 BALANCE_KD_PRIOR_DEATHS = 150
 
+# Starting guess for known newcomers, by steam id (default 1.0). It's only the
+# prior: real kills/deaths take over after ~10 matches, so a wrong guess fades.
+BALANCE_KD_PRIOR_BY_STEAM: Dict[str, float] = {
+    "[U:1:320368]": 1.10,  # ITOSIN: ex-CS1.6 Japan national player, new to our maps (2026-12)
+}
+
 
 def get_balance_kd(player: str) -> float:
-    """Career K/D shrunk toward 1.0 for players with few matches."""
+    """Career K/D shrunk toward a prior (1.0 unless set) for players with few matches."""
     base_k, base_d = _career_base(player)
-    k = base_k + get_kills(player) + BALANCE_KD_PRIOR_DEATHS
+    prior_kd = BALANCE_KD_PRIOR_BY_STEAM.get(get_steam_id(player) or "", 1.0)
+    k = base_k + get_kills(player) + prior_kd * BALANCE_KD_PRIOR_DEATHS
     d = base_d + get_deaths(player) + BALANCE_KD_PRIOR_DEATHS
     return k / d
 

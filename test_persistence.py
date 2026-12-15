@@ -141,6 +141,17 @@ class PersistenceTests(unittest.TestCase):
             self.assertAlmostEqual(player_stats.get_balance_kd("regular"), 759 / 982)  # raw 0.73
             self.assertEqual(player_stats.get_balance_kd("nobody"), 1.0)
 
+    def test_balance_kd_uses_per_player_prior_and_fades(self) -> None:
+        with mock.patch.dict(player_stats.BALANCE_KD_PRIOR_BY_STEAM, {"[U:1:9]": 1.10}, clear=True), \
+                mock.patch.dict(player_stats.TARGETS, {}, clear=True), \
+                mock.patch.dict(player_stats.PLAYER_STATS, {
+                    "VET": {"kills": 0, "deaths": 0, "steam_id": "[U:1:9]"}}, clear=True):
+            player_stats.CAREER_BASE.clear()
+            player_stats.CAREER_BASE_BY_STEAM.clear()
+            self.assertAlmostEqual(player_stats.get_balance_kd("vet"), 1.10)
+            player_stats.PLAYER_STATS["VET"].update(kills=150, deaths=150)  # really plays at 1.0
+            self.assertAlmostEqual(player_stats.get_balance_kd("vet"), 315 / 300)
+
     def test_new_season_archives_and_resets(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
