@@ -191,9 +191,10 @@ def get_career_kd_ratio(player: str) -> float:
     return _kd(base_k + get_kills(player), base_d + get_deaths(player))
 
 
-# Team balancing pretends everyone also went K/D 1.0 over about 10 matches
-# (150 deaths). Without it, a newcomer's 17-4 first match (K/D 4.25) made
-# fair teams impossible; regulars with 500+ deaths barely move.
+# Team balancing starts each season from the past seasons' K/D, counted as
+# about 10 matches (150 deaths): ~half this season after 10, mostly this
+# season after ~30. Newcomers start from 1.0 (or their BALANCE_KD_PRIOR_BY_STEAM
+# guess) the same way, so a 17-4 first match (K/D 4.25) can't wreck the teams.
 BALANCE_KD_PRIOR_DEATHS = 150
 
 # Starting guess for known newcomers, by steam id (default 1.0). It's only the
@@ -204,12 +205,25 @@ BALANCE_KD_PRIOR_BY_STEAM: Dict[str, float] = {
 }
 
 
-def get_balance_kd(player: str) -> float:
-    """Career K/D shrunk toward a prior (1.0 unless set) for players with few matches."""
+def _past_seasons_kd(player: str) -> float:
+    """Archived seasons' K/D, shrunk toward the starting guess (1.0 unless set)."""
     base_k, base_d = _career_base(player)
-    prior_kd = BALANCE_KD_PRIOR_BY_STEAM.get(get_steam_id(player) or "", 1.0)
-    k = base_k + get_kills(player) + prior_kd * BALANCE_KD_PRIOR_DEATHS
-    d = base_d + get_deaths(player) + BALANCE_KD_PRIOR_DEATHS
+    guess = BALANCE_KD_PRIOR_BY_STEAM.get(get_steam_id(player) or "", 1.0)
+    return (base_k + guess * BALANCE_KD_PRIOR_DEATHS) / (base_d + BALANCE_KD_PRIOR_DEATHS)
+
+
+def get_balance_kd(player: str) -> float:
+    """This season's K/D, starting from the past seasons' K/D.
+
+    The past seasons count as BALANCE_KD_PRIOR_DEATHS deaths (~10 matches) at
+    their K/D, so after about 10 matches this season the number is half this
+    season, and after ~30 it is mostly this season. Improvement or a slump shows
+    up within weeks instead of being buried under a whole year of old matches.
+    Players with no past season start from the starting guess as before.
+    """
+    prior_kd = _past_seasons_kd(player)
+    k = get_kills(player) + prior_kd * BALANCE_KD_PRIOR_DEATHS
+    d = get_deaths(player) + BALANCE_KD_PRIOR_DEATHS
     return k / d
 
 

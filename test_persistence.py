@@ -161,6 +161,19 @@ class PersistenceTests(unittest.TestCase):
             player_stats.PLAYER_STATS["VET"].update(kills=150, deaths=150)  # really plays at 1.0
             self.assertAlmostEqual(player_stats.get_balance_kd("vet"), 315 / 300)
 
+    def test_balance_kd_starts_from_last_season_and_moves_to_this_one(self) -> None:
+        with mock.patch.dict(player_stats.BALANCE_KD_PRIOR_BY_STEAM, {}, clear=True), \
+                mock.patch.dict(player_stats.TARGETS, {}, clear=True), \
+                mock.patch.dict(player_stats.PLAYER_STATS, {
+                    "RISER": {"kills": 0, "deaths": 0, "steam_id": "[U:1:7]"}}, clear=True), \
+                mock.patch.dict(player_stats.CAREER_BASE, {}, clear=True), \
+                mock.patch.dict(player_stats.CAREER_BASE_BY_STEAM, {"[U:1:7]": (600, 1000)}, clear=True):
+            last = (600 + 150) / (1000 + 150)  # last season 0.60, barely shrunk
+            self.assertAlmostEqual(player_stats.get_balance_kd("riser"), last)
+            # ~10 matches at 1.0 this season: halfway, not buried under 1000 old deaths
+            player_stats.PLAYER_STATS["RISER"].update(kills=150, deaths=150)
+            self.assertAlmostEqual(player_stats.get_balance_kd("riser"), (150 + last * 150) / 300)
+
     def test_new_season_archives_and_resets(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
